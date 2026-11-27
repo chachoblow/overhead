@@ -5,6 +5,7 @@ import SwiftUI
 struct DeviceListView: View {
     @Environment(SetupCentral.self) private var central
     @State private var selected: DiscoveredDevice?
+    @State private var showHelp = false
 
     var body: some View {
         NavigationStack {
@@ -24,7 +25,7 @@ struct DeviceListView: View {
                     if central.devices.isEmpty && central.power == .on {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text("Looking for an Overhead…")
+                            Text("Looking for your Overhead…")
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -44,14 +45,15 @@ struct DeviceListView: View {
                 } header: {
                     Text("Nearby")
                 } footer: {
-                    Text("""
-                    An Overhead offers setup when it has no Wi-Fi saved, when it can't join its network, \
-                    or when you hold the knob down while plugging it in until the display says to let go. \
-                    Setup closes after 10 minutes without a phone.
-                    """)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Keep this iPhone near your Overhead.")
+                        Button("Not Showing Up?") { showHelp = true }
+                            .font(.footnote)
+                    }
                 }
             }
-            .navigationTitle("Overhead")
+            .navigationTitle("Overhead Setup")
+            .sheet(isPresented: $showHelp) { NotShowingUpSheet() }
             .navigationDestination(item: $selected) { device in
                 SetupView(device: device)
             }
@@ -60,6 +62,38 @@ struct DeviceListView: View {
         .onChange(of: selected) { _, now in
             if now == nil { central.startScan() } else { central.stopScan() }
         }
+    }
+}
+
+/// Why a device might not be listed: when an Overhead offers setup (0087).
+private struct NotShowingUpSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                tip("Is it plugged in?", "When it's ready, its display says SETUP.")
+                tip("Already set up?", "It only shows up while it's in setup. Hold its knob while plugging it in, and let go when the display says to.")
+                tip("Waited more than 10 minutes?", "Setup closes after 10 minutes without a phone. Unplug it and plug it back in.")
+                tip("Still nothing?", "Turn Bluetooth off and on in Settings, then come back.")
+            }
+            .navigationTitle("Not Showing Up?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func tip(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.headline)
+            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
     }
 }
 

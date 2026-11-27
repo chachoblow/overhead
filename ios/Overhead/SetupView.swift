@@ -21,7 +21,8 @@ struct SetupView: View {
     @State private var joining: JoinTarget?
     @State private var joinPhase: JoinPhase = .idle
     @State private var manualLocation = false
-    @State private var manualSite = ""
+    @State private var manualLat = ""
+    @State private var manualLon = ""
     @State private var formError: String?
     @State private var job: Job?
 
@@ -81,7 +82,7 @@ struct SetupView: View {
                     Text(attempt > 1 ? "Connecting (try \(attempt))…" : "Connecting…")
                 case .pairing, .ready:
                     Text("Pairing…")
-                    Text("When your iPhone asks, enter the 6-digit code shown on the Overhead's display.")
+                    Text("Enter the code shown on your Overhead.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -115,11 +116,11 @@ struct SetupView: View {
                 if scanning && networks.isEmpty {
                     HStack(spacing: 12) {
                         ProgressView()
-                        Text("Asking the Overhead for networks…").foregroundStyle(.secondary)
+                        Text("Asking your Overhead for networks…").foregroundStyle(.secondary)
                     }
                 }
                 if !scanOK {
-                    Text("The Overhead's scan failed. Try again, or type the network name.")
+                    Text("Your Overhead's scan failed. Try again, or type the network name.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach(networks, id: \.self) { n in
@@ -152,15 +153,17 @@ struct SetupView: View {
                         Text(otherNetwork ? ssid : "Other network…").foregroundStyle(.primary)
                     }
                 }
+            }
+
+            Section {
                 Button("Scan Again") { Task { await scan() } }
                     .disabled(scanning)
             }
 
             Section {
                 if manualLocation {
-                    TextField("Latitude, longitude", text: $manualSite)
-                        .keyboardType(.numbersAndPunctuation)
-                        .autocorrectionDisabled()
+                    coordinateField("Latitude", example: "51.4779", text: $manualLat)
+                    coordinateField("Longitude", example: "-0.0015", text: $manualLon)
                 } else {
                     phoneLocation
                 }
@@ -168,7 +171,11 @@ struct SetupView: View {
             } header: {
                 Text("Location")
             } footer: {
-                Text("The Overhead tracks satellites from here. It's stored on the device only.")
+                if manualLocation {
+                    Text("Decimal degrees; west and south are negative. To find them, drop a pin in Maps and swipe up on it. Your Overhead tracks satellites from here. It's stored on the device only.")
+                } else {
+                    Text("Your Overhead tracks satellites from here. It's stored on the device only.")
+                }
             }
 
             Section {
@@ -183,7 +190,22 @@ struct SetupView: View {
                 }
             }
 
-            StatusSection(info: info)
+            Section {
+                NavigationLink {
+                    DeviceInfoView(info: info)
+                } label: {
+                    LabeledContent("Device Info", value: info.version)
+                }
+            }
+        }
+    }
+
+    private func coordinateField(_ label: String, example: String, text: Binding<String>) -> some View {
+        HStack {
+            Text(label).frame(width: 100, alignment: .leading)
+            TextField(example, text: text)
+                .keyboardType(.numbersAndPunctuation)
+                .autocorrectionDisabled()
         }
     }
 
@@ -248,7 +270,7 @@ struct SetupView: View {
     private func recoverTest(_ t: TestWifi, other: Bool) async {
         joinPhase = .reconnecting
         guard await central.waitForAdvertising(device.id, since: Date(), timeout: 60) else {
-            lostDevice("The Overhead stopped answering. Hold its knob while powering it on to open setup again.")
+            lostDevice("Your Overhead stopped answering. Hold its knob while powering it on to open setup again.")
             return
         }
         do {
@@ -258,7 +280,7 @@ struct SetupView: View {
             switch i.lastTest {
             case .joined?: choose(t, other: other)
             case let r?: joinPhase = .failed(r.message)
-            case nil: joinPhase = .failed("The Overhead has no result for that attempt. Try again.")
+            case nil: joinPhase = .failed("Your Overhead has no result for that attempt. Try again.")
             }
         } catch {
             lostDevice(error.localizedDescription)
@@ -294,21 +316,39 @@ struct SetupView: View {
 
     // MARK: Saving
 
-    private func site() -> (Double, Double, Double)? {
-        if manualLocation {
-            let parts = manualSite.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            guard parts.count == 2, let lat = Double(parts[0]), let lon = Double(parts[1]) else { return nil }
-            return (lat, lon, 0)
+    private enum Site {
+        case ok(lat: Double, lon: Double, alt: Double)
+        case problem(String)
+    }
+
+    private func site() -> Site {
+        guard manualLocation else {
+            guard let s = location.site else { return .problem("Waiting for this iPhone's location.") }
+            return .ok(lat: s.lat, lon: s.lon, alt: s.alt)
         }
-        return location.site.map { ($0.lat, $0.lon, $0.alt) }
+        guard let lat = Self.degrees(manualLat) else {
+            return .problem("Enter the latitude in decimal degrees, for example 51.4779.")
+        }
+        guard (-90...90).contains(lat) else { return .problem("Latitude must be between -90 and 90.") }
+        guard let lon = Self.degrees(manualLon) else {
+            return .problem("Enter the longitude in decimal degrees, for example -0.0015.")
+        }
+        guard (-180...180).contains(lon) else { return .problem("Longitude must be between -180 and 180.") }
+        return .ok(lat: lat, lon: lon, alt: 0)
+    }
+
+    /// Decimal degrees, accepting a comma as the decimal separator.
+    private static func degrees(_ text: String) -> Double? {
+        Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
     }
 
     private func save() async {
         formError = nil
-        guard let (lat, lon, alt) = site() else {
-            formError = manualLocation
-                ? "Enter the location as latitude, longitude (for example 51.5, -0.125)."
-                : "Waiting for this iPhone's location."
+        let lat: Double, lon: Double, alt: Double
+        switch site() {
+        case let .ok(la, lo, al): (lat, lon, alt) = (la, lo, al)
+        case let .problem(why):
+            formError = why
             return
         }
         let c = Configure(ssid: ssid, passphrase: passphrase, latDeg: lat, lonDeg: lon, altM: alt)
@@ -345,7 +385,7 @@ struct SetupView: View {
             if let r = i.lastResult {
                 job = .finished(r)
             } else {
-                job = .failed("The Overhead has no result for that attempt. Try saving again.")
+                job = .failed("Your Overhead has no result for that attempt. Try saving again.")
             }
         } catch {
             job = .failed(error.localizedDescription)
@@ -381,7 +421,7 @@ enum JoinPhase: Equatable {
     var busy: Bool { self == .testing || self == .reconnecting }
 }
 
-/// Asks for a network's password; Join has the Overhead try it.
+/// Asks for a network's password; Join has your Overhead try it.
 private struct PasswordSheet: View {
     let target: JoinTarget
     let phase: JoinPhase
@@ -470,12 +510,12 @@ private struct PasswordSheet: View {
         switch phase {
         case .idle:
             if !checksNow {
-                Text("This Overhead checks the password when you save.")
+                Text("Your Overhead checks the password when you save.")
             }
         case .testing:
-            Text("The Overhead is trying the network. This takes up to 20 seconds.")
+            Text("Your Overhead is trying the network. This takes up to 20 seconds.")
         case .reconnecting:
-            Text("The connection dropped while the Overhead tried the network. If your iPhone asks, enter the new code from its display.")
+            Text("The connection dropped while your Overhead tried the network. If your iPhone asks, enter the new code from its display.")
         case let .failed(why):
             Text(why).foregroundStyle(.red)
         }
@@ -503,12 +543,12 @@ private struct JobSheet: View {
             case .testing:
                 ProgressView().controlSize(.large)
                 Text("Testing the network…").font(.headline)
-                Text("The Overhead is joining your Wi-Fi to check it. This takes up to 20 seconds.")
+                Text("Your Overhead is joining your Wi-Fi to check it. This takes up to 20 seconds.")
                     .foregroundStyle(.secondary)
             case .reconnecting:
                 ProgressView().controlSize(.large)
                 Text("Reconnecting…").font(.headline)
-                Text("The connection dropped while the Overhead tested the network. If your iPhone asks, enter the new code from its display.")
+                Text("The connection dropped while your Overhead tested the network. If your iPhone asks, enter the new code from its display.")
                     .foregroundStyle(.secondary)
             case let .finished(r):
                 Image(systemName: r == .saved ? "checkmark.circle.fill" : "xmark.circle.fill")
@@ -519,7 +559,7 @@ private struct JobSheet: View {
             case .vanished:
                 Image(systemName: "checkmark.circle")
                     .font(.system(size: 56))
-                Text("The Overhead left setup, which it does after saving. If its display shows the radar, you're done.")
+                Text("Your Overhead left setup, which it does after saving. If its display shows the radar, you're done.")
                 Button("Done", action: onDone).buttonStyle(.borderedProminent)
             case let .failed(why):
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 56))
@@ -534,15 +574,30 @@ private struct JobSheet: View {
     }
 }
 
-/// Read-only device status (0087).
-struct StatusSection: View {
+/// Read-only device status (0087), one row away from the form.
+struct DeviceInfoView: View {
     let info: Info
 
     var body: some View {
-        Section("Status") {
+        List {
+            Section {
+                StatusRows(info: info)
+            } footer: {
+                Text("Your Overhead shows this too: press its knob while it's running.")
+            }
+        }
+        .navigationTitle("Device Info")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct StatusRows: View {
+    let info: Info
+
+    var body: some View {
+        Group {
             LabeledContent("Version", value: "\(info.version) (build \(info.build))")
             LabeledContent("Channel", value: info.channel.label)
-            LabeledContent("In setup because", value: info.reason.label)
             LabeledContent("Wi-Fi", value: info.wifiStored ? (info.ssid.isEmpty ? "Saved" : info.ssid) : "Not saved")
             LabeledContent("Location", value: info.siteStored ? "Saved" : "Not saved")
             LabeledContent("Last data fetch", value: lastFetch)

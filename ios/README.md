@@ -12,8 +12,8 @@ Mac with Xcode; devbox can't build it.
 - `Overhead/`: the app (a folder synced into `Overhead.xcodeproj`; new files
   need no project edit). The icon is `AppIcon.png`, 1-bit, 1024 px.
 - Bundle ID `com.wesklein.overhead`, team `YNFZSX95R2`, iOS 17+, iPhone only,
-  portrait. App Store Connect name "Overhead Setup"; home-screen name
-  "Overhead". `ITSAppUsesNonExemptEncryption = NO`.
+  portrait. App Store Connect name and home-screen name "Overhead Setup".
+  `ITSAppUsesNonExemptEncryption = NO`.
 
 ```sh
 cd ios/OverheadSetupKit && swift test            # protocol vectors

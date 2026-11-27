@@ -25,16 +25,16 @@ public enum SetupError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .bluetoothUnavailable: "Bluetooth is off or not allowed for Overhead."
-        case .connectFailed: "Couldn't connect to the Overhead. Move closer and try again."
-        case let .pairingFailed(why): "Pairing didn't finish (\(why)). Check the code on the Overhead's display and try again."
+        case .bluetoothUnavailable: "Bluetooth is off or not allowed for Overhead Setup."
+        case .connectFailed: "Couldn't connect to your Overhead. Move closer and try again."
+        case let .pairingFailed(why): "Pairing didn't finish (\(why)). Check the code on your Overhead's display and try again."
         case .serviceMissing: "This device doesn't offer the Overhead setup service. Turn Bluetooth off and on in Settings, then try again."
         case let .mtuTooSmall(n): "The Bluetooth link is too small (\(n) bytes)."
-        case .linkLost: "The connection to the Overhead was lost."
-        case let .timedOut(what): "The Overhead didn't answer (\(what))."
-        case let .device(code): "The Overhead refused the request (\(code))."
-        case let .malformed(e): "The Overhead sent something this app can't read (\(e))."
-        case let .unexpected(what): "Unexpected reply from the Overhead (\(what))."
+        case .linkLost: "The connection to your Overhead was lost."
+        case let .timedOut(what): "Your Overhead didn't answer (\(what))."
+        case let .device(code): "Your Overhead refused the request (\(code))."
+        case let .malformed(e): "Your Overhead sent something this app can't read (\(e))."
+        case let .unexpected(what): "Unexpected reply from your Overhead (\(what))."
         case .notConnected: "Not connected."
         }
     }
