@@ -1,6 +1,6 @@
 # Overhead — Handoff
 
-_Last updated: 2026-11-23 UTC (release 16 published and installed over the air; **M8 complete**). Before that, 2026-11-23: docs audit and cleanup; M8 item 2, trails and the selected orbit, accepted on the panel. 2026-11-22: M8 radar revision started under [0089](decisions/0089-full-width-radar-revision.md), item 1 (full-width frame) accepted. 2026-11-16: setup protocol 2 tests a Wi-Fi password before saving ([0087 note](decisions/0087-ios-setup-app-over-ble.md#note--2026-11-16-protocol-2-tests-a-password-before-saving)). M2, M3, M6 and M8 complete; M4 done for now; **M7 current: gift readiness resumes**._
+_Last updated: 2026-11-29 UTC (iOS app on-phone rounds `4d50593`–`f5f0efe`; firmware work item 0092 built, untested on hardware). Before that, 2026-11-23 UTC (release 16 published and installed over the air; **M8 complete**). Before that, 2026-11-23: docs audit and cleanup; M8 item 2, trails and the selected orbit, accepted on the panel. 2026-11-22: M8 radar revision started under [0089](decisions/0089-full-width-radar-revision.md), item 1 (full-width frame) accepted. 2026-11-16: setup protocol 2 tests a Wi-Fi password before saving ([0087 note](decisions/0087-ios-setup-app-over-ble.md#note--2026-11-16-protocol-2-tests-a-password-before-saving)). M2, M3, M6 and M8 complete; M4 done for now; **M7 current: gift readiness resumes**._
 
 ## Current state
 - Shared `app/`, 1-bit `render/` and simulator give the accepted wide radar, since 2026-11-22 0089's full-width frame (`render/src/wide.rs`; the glyph strip and ID label are gone) with trails and the selected orbit from `app/src/motion.rs` (`render::draw_with_motion`, [0089 note](decisions/0089-full-width-radar-revision.md#note--2026-11-23-trails-and-selected-orbit)); [PLAN](PLAN.md) owns scope, [DESIGN](DESIGN.md) intent. Device runtime: `firmware/src/live_radar.rs` (device app `--features device`, [0076](decisions/0076-device-app-build.md); `live-fetch-radar` diagnostic), `visual` group in PSRAM ([0077](decisions/0077-m2-operating-budget-visual-group.md)), stored elements ([0079](decisions/0079-fetched-element-persistence.md)), SNTP rules [0062–0067](decisions/0062-no-trusted-time-display-preflight.md), [0080–0082](decisions/0080-sntp-kod-backoff-and-fetch-independence.md), [0090](decisions/0090-sntp-falls-back-after-an-unusable-reply.md). Device pass prediction is not planned, only a possible later improvement ([0077 note](decisions/0077-m2-operating-budget-visual-group.md#note--2026-11-10-device-pass-prediction-not-planned)).
@@ -16,6 +16,15 @@ _Last updated: 2026-11-23 UTC (release 16 published and installed over the air; 
 - Release key: user's Mac `~/overhead-release.key`, backup in 1Password; never on devbox/GitHub. Release steps: [checklist](../firmware/README.md#release-and-recovery-checklist) (the Mac shell is zsh). `firmware/target/release/15.{elf,bin}` on devbox is the published build 15. Hosting: `overhead.wesklein.com` (Pages, `CNAME` on `pages`), raw GitHub fallback; Pages' CDN caches the manifest ~10 min.
 
 ## Next: M7 gift readiness
+- **Active work item:** [docs/work/setup-link-stays-up.md](work/setup-link-stays-up.md)
+  ([0092](decisions/0092-setup-drops-failed-pairings-and-rescans-from-cache.md)):
+  a failed pairing drops the link at once, and a connected phone's `Scan`
+  never sweeps while a good list exists. Built and host-tested 2026-11-29 on
+  the Mac; waiting for the user to flash or release it and test Cancel on the
+  passkey prompt and "Scan again" more than 2 min after connecting. The iOS
+  app side (cancel returns to the list, a lost link during Scan again shows
+  Try again, remembered Overheads) is committed in `f5f0efe`, not on
+  TestFlight yet.
 - No active work item. Release 16 (M8's last box) is done: [evidence](../firmware/README.md#release-and-recovery-checklist), `pages` `8b83ddc`. It carries 0088, setup protocol 2, 0089 with trails/orbit and the 2026-11-23 review fixes; of these the board has shown only the normal path (boot with a stored catalogue). Still unexercised on hardware:
   - `Motion` without a catalogue (`61f0750`, every fresh/gift unit): the next item's factory reset covers it.
   - `live_ota.rs` failed flash writes (`fb06c01`): needs a write-failure drill.

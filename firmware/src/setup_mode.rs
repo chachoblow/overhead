@@ -789,8 +789,15 @@ mod ble {
                     );
                 }
                 GattConnectionEvent::PairingFailed(e) => {
-                    println!("SETUP pairing_failed {e:?}");
+                    // 0092: drop the link at once (Cancel, a wrong code or an
+                    // SMP timeout), so the phone stops waiting and can try
+                    // again with a new code. The short wait lets a locally
+                    // queued SMP Pairing Failed go out first.
+                    println!("SETUP pairing_failed {e:?}; disconnecting");
                     show(Show::Waiting);
+                    Timer::after(Wait::from_millis(200)).await;
+                    conn.raw().disconnect();
+                    pairing_since = None;
                 }
                 GattConnectionEvent::Gatt { event } => {
                     let mut frame = [0u8; proto::MAX_FRAME];
@@ -847,10 +854,12 @@ mod ble {
             Request::Scan => {
                 println!("SETUP request scan");
                 let age = device.cache_age_s();
-                if age.is_none_or(|a| a >= setup_policy::SCAN_CACHE_S) || !device.cache_ok {
-                    device.refresh().await;
-                } else {
-                    println!("SETUP scan cached age_s={age:?}");
+                // 0092: never sweep under a live link while a good list exists.
+                match setup_policy::scan_source(age.map(|_| device.cache_ok)) {
+                    setup_policy::ScanSource::Cached => {
+                        println!("SETUP scan cached age_s={age:?}");
+                    }
+                    setup_policy::ScanSource::Radio => device.refresh().await,
                 }
                 let ok = device.cache_ok;
                 let mut list = device.cache.clone();

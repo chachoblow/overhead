@@ -144,3 +144,9 @@ to a request whose frame version is N or later; older clients get the
 closest older value. Version 2's `Joined` already met this (it answers only
 `TestWifi`). Tolerant decoders (an unknown case) were the alternative; they
 would need an app round on the Mac, best before the App Store submission.
+
+## Note — 2026-11-29: failed pairings and rescans
+[0092](0092-setup-drops-failed-pairings-and-rescans-from-cache.md): a failed
+pairing drops the link at once, and a connected phone's `Scan` is answered
+from the last good scan whatever its age (the "< 120 s" rule above no longer
+holds).

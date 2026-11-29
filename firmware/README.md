@@ -466,7 +466,11 @@ host-tested), screens in `render/src/setup.rs`; the info page lives in
   after 10 min without an answered request, even with a phone connected
   (`SETUP idle_timeout`, [0091](../docs/decisions/0091-setup-idle-counts-requests-not-links.md)).
   A link not paired 60 s after connecting or its last passkey is dropped
-  (`SETUP pairing_timeout`).
+  (`SETUP pairing_timeout`); a failed pairing (Cancel, wrong code) drops it
+  at once (`SETUP pairing_failed …; disconnecting`,
+  [0092](../docs/decisions/0092-setup-drops-failed-pairings-and-rescans-from-cache.md)).
+  A connected phone's `Scan` is answered from the last good scan
+  (`SETUP scan cached age_s=…`); the radio sweeps under a link only without one.
 - **Tests without saving** (protocol 2, [0087 note](../docs/decisions/0087-ios-setup-app-over-ble.md#note--2026-11-16-protocol-2-tests-a-password-before-saving)):
   `TestWifi` runs the same test join, logs `SETUP request test_wifi` and the
   usual `SETUP test …` lines (`result=Saved` there is the join passing,

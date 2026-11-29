@@ -94,8 +94,26 @@ pub const SCAN_MAX: usize = 20;
 /// answered without sweeping channels under a live BLE link (a sweep can
 /// outlast a central's supervision timeout).
 pub const RESCAN_S: u64 = 60;
-/// A cached scan younger than this answers `Scan`; older, the device scans.
-pub const SCAN_CACHE_S: u64 = 120;
+
+/// Where a connected phone's `Scan` is answered from (0092).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScanSource {
+    /// The last good scan, whatever its age: a sweep under a live link takes
+    /// the shared radio long enough to drop it, and the device rescans every
+    /// [`RESCAN_S`] between connections anyway.
+    Cached,
+    /// No good list yet: sweep once, as the only way to answer.
+    Radio,
+}
+
+/// `cached_ok`: the last scan succeeded (an empty list from a working scan
+/// still counts); `None` if the device has not scanned yet.
+pub fn scan_source(cached_ok: Option<bool>) -> ScanSource {
+    match cached_ok {
+        Some(true) => ScanSource::Cached,
+        Some(false) | None => ScanSource::Radio,
+    }
+}
 
 /// What the knob switch held at boot asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,6 +355,17 @@ mod tests {
     extern crate std;
     use super::*;
     use overhead_update::Channel;
+
+    #[test]
+    fn scan_uses_the_last_good_list_whatever_its_age() {
+        assert_eq!(scan_source(Some(true)), ScanSource::Cached);
+    }
+
+    #[test]
+    fn scan_sweeps_only_without_a_good_list() {
+        assert_eq!(scan_source(None), ScanSource::Radio);
+        assert_eq!(scan_source(Some(false)), ScanSource::Radio);
+    }
 
     fn stored() -> Settings {
         Settings {
