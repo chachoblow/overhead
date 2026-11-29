@@ -11,8 +11,12 @@ Mac with Xcode; devbox can't build it.
   fixed byte vectors; `SetupCentral.swift` is the BLE session.
 - `Overhead/`: the app (a folder synced into `Overhead.xcodeproj`; new files
   need no project edit). The icon is `AppIcon.png`, 1-bit, 1024 px.
+  Its look follows wesklein.com (`Theme.swift`): IBM Plex Sans and Mono 1.1.0
+  TTFs in `Overhead/Fonts/` (SIL Open Font License, `IBMPlex-OFL.txt`),
+  registered at launch; iOS prompts and the keyboard stay system.
 - Bundle ID `com.wesklein.overhead`, team `YNFZSX95R2`, iOS 17+, iPhone only,
-  portrait. App Store Connect name and home-screen name "Overhead Setup".
+  portrait. App Store Connect name "Overhead Setup"; home-screen name
+  "Overhead".
   `ITSAppUsesNonExemptEncryption = NO`.
 
 ```sh

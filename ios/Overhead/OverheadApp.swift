@@ -5,12 +5,24 @@ import SwiftUI
 struct OverheadApp: App {
     @State private var central = SetupCentral()
     @State private var location = LocationProvider()
+    @AppStorage("welcomeSeen") private var welcomeSeen = false
+
+    init() {
+        Theme.install()
+    }
 
     var body: some Scene {
         WindowGroup {
-            DeviceListView()
-                .environment(central)
-                .environment(location)
+            Group {
+                if welcomeSeen {
+                    DeviceListView()
+                } else {
+                    WelcomeView { welcomeSeen = true }
+                }
+            }
+            .environment(central)
+            .environment(location)
+            .themed()
         }
     }
 }

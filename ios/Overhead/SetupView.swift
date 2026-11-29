@@ -25,6 +25,11 @@ struct SetupView: View {
     @State private var manualLon = ""
     @State private var formError: String?
     @State private var job: Job?
+    /// What was saved, for the finish page; shown once the job sheet is gone.
+    @State private var saved: (ssid: String, lat: Double, lon: Double)?
+    @State private var pendingDone = false
+    @State private var showDone = false
+    @Environment(\.dismiss) private var dismiss
 
     enum Job: Equatable {
         case testing
@@ -48,9 +53,23 @@ struct SetupView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await connect() }
         .onDisappear { central.disconnect() }
-        .sheet(item: Binding(get: { job.map(JobBox.init) }, set: { job = $0?.job })) { box in
+        .background(Color.pageBackground)
+        .sheet(item: Binding(get: { job.map(JobBox.init) }, set: { job = $0?.job }), onDismiss: {
+            if pendingDone {
+                pendingDone = false
+                showDone = true
+            }
+        }) { box in
             JobSheet(job: box.job, onDone: { done(box.job) })
                 .interactiveDismissDisabled(box.job == .testing || box.job == .reconnecting)
+        }
+        .fullScreenCover(isPresented: $showDone, onDismiss: {
+            central.disconnect()
+            dismiss()
+        }) {
+            if let saved {
+                DoneView(ssid: saved.ssid, lat: saved.lat, lon: saved.lon) { showDone = false }
+            }
         }
         .sheet(item: $joining) { target in
             PasswordSheet(
@@ -74,7 +93,8 @@ struct SetupView: View {
                 Text(connectError)
                     .multilineTextAlignment(.center)
                 Button("Try Again") { Task { await connect() } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.primary)
+                    .frame(maxWidth: 220)
             } else {
                 ProgressView()
                 switch central.link {
@@ -82,9 +102,9 @@ struct SetupView: View {
                     Text(attempt > 1 ? "Connecting (try \(attempt))…" : "Connecting…")
                 case .pairing, .ready:
                     Text("Pairing…")
-                    Text("Enter the code shown on your Overhead.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                    Text("When your iPhone asks, enter the 6-digit code shown on your Overhead's display.")
+                        .font(.plex(.callout))
+                        .foregroundStyle(Color.pageSecondary)
                         .multilineTextAlignment(.center)
                 case .idle:
                     Text("Connecting…")
@@ -112,16 +132,16 @@ struct SetupView: View {
     @ViewBuilder
     private func form(_ info: Info) -> some View {
         Form {
-            Section("Wi-Fi") {
+            Section {
                 if scanning && networks.isEmpty {
                     HStack(spacing: 12) {
                         ProgressView()
-                        Text("Asking your Overhead for networks…").foregroundStyle(.secondary)
+                        Text("Asking your Overhead for networks…").foregroundStyle(Color.pageSecondary)
                     }
                 }
                 if !scanOK {
                     Text("Your Overhead's scan failed. Try again, or type the network name.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.pageSecondary)
                 }
                 ForEach(networks, id: \.self) { n in
                     Button {
@@ -134,11 +154,11 @@ struct SetupView: View {
                                 .foregroundStyle(n.security.supported ? .primary : .secondary)
                             Spacer()
                             if n.security == .open {
-                                Text("No password").font(.caption).foregroundStyle(.secondary)
+                                Text("No password").font(.plex(.caption)).foregroundStyle(Color.pageSecondary)
                             } else if n.security == .unsupported {
-                                Text("Not supported").font(.caption).foregroundStyle(.secondary)
+                                Text("Not supported").font(.plex(.caption)).foregroundStyle(Color.pageSecondary)
                             } else {
-                                Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary)
+                                Image(systemName: "lock.fill").font(.plex(.caption)).foregroundStyle(Color.pageSecondary)
                             }
                             SignalBars(rssi: Int(n.rssiDbm))
                         }
@@ -150,15 +170,20 @@ struct SetupView: View {
                 } label: {
                     HStack {
                         Image(systemName: "checkmark").opacity(otherNetwork ? 1 : 0)
-                        Text(otherNetwork ? ssid : "Other network…").foregroundStyle(.primary)
+                        Text(otherNetwork ? ssid : "Other network…").foregroundStyle(Color.pageText)
                     }
                 }
+            } header: {
+                SectionLabel("Wi-Fi")
             }
+            .plainRows()
 
             Section {
-                Button("Scan Again") { Task { await scan() } }
+                Button("Scan again") { Task { await scan() } }
+                    .buttonStyle(.underlined)
                     .disabled(scanning)
             }
+            .plainRows()
 
             Section {
                 if manualLocation {
@@ -169,26 +194,29 @@ struct SetupView: View {
                 }
                 Toggle("Enter coordinates", isOn: $manualLocation)
             } header: {
-                Text("Location")
+                SectionLabel("Location")
             } footer: {
-                if manualLocation {
-                    Text("Decimal degrees; west and south are negative. To find them, drop a pin in Maps and swipe up on it. Your Overhead tracks satellites from here. It's stored on the device only.")
-                } else {
-                    Text("Your Overhead tracks satellites from here. It's stored on the device only.")
+                Group {
+                    if manualLocation {
+                        Text("Decimal degrees; west and south are negative. To find them, drop a pin in Maps and swipe up on it. Your Overhead tracks satellites from here. It's stored on the device only.")
+                    } else {
+                        Text("Your Overhead tracks satellites from here. It's stored on the device only.")
+                    }
                 }
+                .font(.plex(.footnote))
+                .foregroundStyle(Color.pageSecondary)
             }
+            .plainRows()
 
             Section {
-                Button {
-                    Task { await save() }
-                } label: {
-                    Text("Save to Overhead").frame(maxWidth: .infinity)
-                }
-                .disabled(ssid.isEmpty || passphrase.isEmpty)
+                Button("Save to Overhead") { Task { await save() } }
+                    .buttonStyle(.primary)
+                    .disabled(ssid.isEmpty || passphrase.isEmpty)
                 if let formError {
                     Text(formError).foregroundStyle(.red)
                 }
             }
+            .plainRows()
 
             Section {
                 NavigationLink {
@@ -197,15 +225,20 @@ struct SetupView: View {
                     LabeledContent("Device Info", value: info.version)
                 }
             }
+            .plainRows()
         }
+        .pageList()
     }
 
     private func coordinateField(_ label: String, example: String, text: Binding<String>) -> some View {
         HStack {
-            Text(label).frame(width: 100, alignment: .leading)
+            Text(label).frame(width: 96, alignment: .leading)
             TextField(example, text: text)
                 .keyboardType(.numbersAndPunctuation)
                 .autocorrectionDisabled()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(Color.pageText.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
@@ -213,23 +246,26 @@ struct SetupView: View {
     private var phoneLocation: some View {
         switch location.state {
         case .idle:
-            Button("Use This iPhone's Location") { location.request() }
+            Button("Use this iPhone's location") { location.request() }
+                .buttonStyle(.underlined)
         case .locating:
             HStack(spacing: 12) {
                 ProgressView()
-                Text("Finding this iPhone's location…").foregroundStyle(.secondary)
+                Text("Finding this iPhone's location…").foregroundStyle(Color.pageSecondary)
             }
         case .found:
             if let s = location.site {
                 LabeledContent("This iPhone", value: String(format: "%.4f, %.4f", s.lat, s.lon))
             }
             Button("Update") { location.request() }
+                .buttonStyle(.underlined)
         case .denied:
             Text("Location access is off for Overhead. Allow it in Settings, or enter coordinates.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.pageSecondary)
         case let .failed(why):
-            Text("Couldn't get a location (\(why)).").foregroundStyle(.secondary)
-            Button("Try Again") { location.request() }
+            Text("Couldn't get a location (\(why)).").foregroundStyle(Color.pageSecondary)
+            Button("Try again") { location.request() }
+                .buttonStyle(.underlined)
         }
     }
 
@@ -356,11 +392,12 @@ struct SetupView: View {
             formError = problem.message
             return
         }
+        saved = (ssid, lat, lon)
         job = .testing
         do {
             switch try await central.configure(c) {
             case let .result(r):
-                job = .finished(r)
+                finish(r)
             case .lostWhileTesting:
                 await recover()
             }
@@ -383,12 +420,22 @@ struct SetupView: View {
             let i = try await central.getInfo()
             info = i
             if let r = i.lastResult {
-                job = .finished(r)
+                finish(r)
             } else {
                 job = .failed("Your Overhead has no result for that attempt. Try saving again.")
             }
         } catch {
             job = .failed(error.localizedDescription)
+        }
+    }
+
+    /// A saved result closes the job sheet and opens the finish page.
+    private func finish(_ r: ConfigureResult) {
+        if r == .saved {
+            pendingDone = true
+            job = nil
+        } else {
+            job = .finished(r)
         }
     }
 
@@ -483,9 +530,13 @@ private struct PasswordSheet: View {
                     }
                 } footer: {
                     footer
+                        .font(.plex(.footnote))
+                        .foregroundStyle(Color.pageSecondary)
                 }
+                .listRowBackground(Color.pageText.opacity(0.06))
                 .disabled(phase.busy)
             }
+            .pageList()
             .navigationTitle(target.other ? "Other Network" : target.ssid)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -503,6 +554,7 @@ private struct PasswordSheet: View {
             .onAppear { focus = target.other && name.isEmpty ? .name : .passphrase }
         }
         .presentationDetents([.medium, .large])
+        .pageSheet()
     }
 
     @ViewBuilder
@@ -542,35 +594,36 @@ private struct JobSheet: View {
             switch job {
             case .testing:
                 ProgressView().controlSize(.large)
-                Text("Testing the network…").font(.headline)
+                Text("Testing the network…").font(.plex(.headline, medium: true))
                 Text("Your Overhead is joining your Wi-Fi to check it. This takes up to 20 seconds.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.pageSecondary)
             case .reconnecting:
                 ProgressView().controlSize(.large)
-                Text("Reconnecting…").font(.headline)
+                Text("Reconnecting…").font(.plex(.headline, medium: true))
                 Text("The connection dropped while your Overhead tested the network. If your iPhone asks, enter the new code from its display.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.pageSecondary)
             case let .finished(r):
                 Image(systemName: r == .saved ? "checkmark.circle.fill" : "xmark.circle.fill")
-                    .font(.system(size: 56))
-                    .foregroundStyle(r == .saved ? .green : .red)
+                    .font(.system(size: 52, weight: .light))
+                    .foregroundStyle(r == .saved ? Color.pageText : .red)
                 Text(r.message)
-                Button(r == .saved ? "Done" : "Back", action: onDone).buttonStyle(.borderedProminent)
+                Button(r == .saved ? "Done" : "Back", action: onDone).buttonStyle(.primary).frame(maxWidth: 220)
             case .vanished:
                 Image(systemName: "checkmark.circle")
-                    .font(.system(size: 56))
+                    .font(.system(size: 52, weight: .light))
                 Text("Your Overhead left setup, which it does after saving. If its display shows the radar, you're done.")
-                Button("Done", action: onDone).buttonStyle(.borderedProminent)
+                Button("Done", action: onDone).buttonStyle(.primary).frame(maxWidth: 220)
             case let .failed(why):
-                Image(systemName: "exclamationmark.triangle").font(.system(size: 56))
+                Image(systemName: "exclamationmark.triangle").font(.system(size: 52, weight: .light))
                 Text(why)
-                Button("Back", action: onDone).buttonStyle(.borderedProminent)
+                Button("Back", action: onDone).buttonStyle(.primary).frame(maxWidth: 220)
             }
             Spacer()
         }
         .multilineTextAlignment(.center)
         .padding(32)
         .presentationDetents([.medium])
+        .pageSheet()
     }
 }
 
@@ -584,8 +637,12 @@ struct DeviceInfoView: View {
                 StatusRows(info: info)
             } footer: {
                 Text("Your Overhead shows this too: press its knob while it's running.")
+                    .font(.plex(.footnote))
+                    .foregroundStyle(Color.pageSecondary)
             }
+            .plainRows()
         }
+        .pageList()
         .navigationTitle("Device Info")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -615,5 +672,56 @@ struct StatusRows: View {
         guard info.lastFetchUnixS > 0 else { return "Never" }
         let d = Date(timeIntervalSince1970: TimeInterval(info.lastFetchUnixS))
         return d.formatted(.relative(presentation: .named))
+    }
+}
+
+/// The finish page after a save: what happens next on the device.
+private struct DoneView: View {
+    let ssid: String
+    let lat: Double
+    let lon: Double
+    let onDone: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 52, weight: .light))
+                        .accessibilityHidden(true)
+                    Text("Your Overhead is set up")
+                        .font(.plex(.title, medium: true))
+                    Text("It's restarting on \(ssid). In about a minute the display shows the radar for the sky above \(String(format: "%.4f, %.4f", lat, lon)).")
+                        .foregroundStyle(Color.pageSecondary)
+                    VStack(alignment: .leading, spacing: 20) {
+                        item("dial.low", "Press the knob", "Shows network, version and data age.")
+                        item("house", "Moving house?", "Hold the knob while plugging it in to set up again.")
+                    }
+                    .padding(.top, 8)
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 72)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button("Done", action: onDone)
+                .buttonStyle(.primary)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 12)
+        }
+        .background(Color.pageBackground)
+        .themed()
+    }
+
+    private func item(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .light))
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.plex(.body, medium: true))
+                Text(detail).font(.plex(.subheadline)).foregroundStyle(Color.pageSecondary)
+            }
+        }
     }
 }

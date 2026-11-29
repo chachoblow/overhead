@@ -25,7 +25,7 @@ public enum SetupError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .bluetoothUnavailable: "Bluetooth is off or not allowed for Overhead Setup."
+        case .bluetoothUnavailable: "Bluetooth is off or not allowed for Overhead."
         case .connectFailed: "Couldn't connect to your Overhead. Move closer and try again."
         case let .pairingFailed(why): "Pairing didn't finish (\(why)). Check the code on your Overhead's display and try again."
         case .serviceMissing: "This device doesn't offer the Overhead setup service. Turn Bluetooth off and on in Settings, then try again."

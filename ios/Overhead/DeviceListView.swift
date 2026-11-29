@@ -10,15 +10,11 @@ struct DeviceListView: View {
     var body: some View {
         NavigationStack {
             List {
-                switch central.power {
-                case .off:
-                    Label("Turn on Bluetooth to find your Overhead.", systemImage: "antenna.radiowaves.left.and.right.slash")
-                case .unauthorized:
-                    Label("Allow Bluetooth for Overhead in Settings.", systemImage: "lock")
-                case .unsupported:
-                    Label("This device has no Bluetooth LE.", systemImage: "xmark.octagon")
-                case .unknown, .on:
-                    EmptyView()
+                if let problem {
+                    Section {
+                        Label(problem.text, systemImage: problem.symbol)
+                    }
+                    .plainRows()
                 }
 
                 Section {
@@ -26,7 +22,7 @@ struct DeviceListView: View {
                         HStack(spacing: 12) {
                             ProgressView()
                             Text("Looking for your Overhead…")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Color.pageSecondary)
                         }
                     }
                     ForEach(central.devices) { device in
@@ -36,23 +32,28 @@ struct DeviceListView: View {
                             HStack {
                                 Image(systemName: "dot.radiowaves.left.and.right")
                                 Text(device.name)
-                                    .foregroundStyle(.primary)
                                 Spacer()
                                 SignalBars(rssi: device.rssi)
                             }
                         }
+                        .foregroundStyle(Color.pageText)
                     }
                 } header: {
-                    Text("Nearby")
+                    SectionLabel("Nearby")
                 } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text("Keep this iPhone near your Overhead.")
-                        Button("Not Showing Up?") { showHelp = true }
-                            .font(.footnote)
+                        Button("Not showing up?") { showHelp = true }
+                            .buttonStyle(.underlined)
+                            .font(.plex(.footnote, medium: true))
                     }
+                    .font(.plex(.footnote))
+                    .foregroundStyle(Color.pageSecondary)
                 }
+                .plainRows()
             }
-            .navigationTitle("Overhead Setup")
+            .pageList()
+            .navigationTitle("Overhead")
             .sheet(isPresented: $showHelp) { NotShowingUpSheet() }
             .navigationDestination(item: $selected) { device in
                 SetupView(device: device)
@@ -61,6 +62,15 @@ struct DeviceListView: View {
         .onAppear { central.startScan() }
         .onChange(of: selected) { _, now in
             if now == nil { central.startScan() } else { central.stopScan() }
+        }
+    }
+
+    private var problem: (text: String, symbol: String)? {
+        switch central.power {
+        case .off: ("Turn on Bluetooth to find your Overhead.", "antenna.radiowaves.left.and.right.slash")
+        case .unauthorized: ("Allow Bluetooth for Overhead in Settings.", "lock")
+        case .unsupported: ("This iPhone has no Bluetooth LE.", "xmark.octagon")
+        case .unknown, .on: nil
         }
     }
 }
@@ -72,11 +82,15 @@ private struct NotShowingUpSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                tip("Is it plugged in?", "When it's ready, its display says SETUP.")
-                tip("Already set up?", "It only shows up while it's in setup. Hold its knob while plugging it in, and let go when the display says to.")
-                tip("Waited more than 10 minutes?", "Setup closes after 10 minutes without a phone. Unplug it and plug it back in.")
-                tip("Still nothing?", "Turn Bluetooth off and on in Settings, then come back.")
+                Section {
+                    tip("Is it plugged in?", "When it's ready, its display says SETUP.")
+                    tip("Already set up?", "It only shows up while it's in setup. Hold its knob while plugging it in, and let go when the display says to.")
+                    tip("Waited more than 10 minutes?", "Setup closes after 10 minutes without a phone. Unplug it and plug it back in.")
+                    tip("Still nothing?", "Turn Bluetooth off and on in Settings, then come back.")
+                }
+                .plainRows()
             }
+            .pageList()
             .navigationTitle("Not Showing Up?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -86,14 +100,15 @@ private struct NotShowingUpSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .pageSheet()
     }
 
     private func tip(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.headline)
-            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            Text(title).font(.plex(.body, medium: true))
+            Text(detail).font(.plex(.subheadline)).foregroundStyle(Color.pageSecondary)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
     }
 }
 
@@ -103,7 +118,7 @@ struct SignalBars: View {
     var body: some View {
         let bars = rssi >= -60 ? 3 : rssi >= -75 ? 2 : 1
         Image(systemName: "cellularbars", variableValue: Double(bars) / 3)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.pageSecondary)
             .accessibilityLabel("\(rssi) dBm")
     }
 }
