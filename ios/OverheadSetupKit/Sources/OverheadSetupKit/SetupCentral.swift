@@ -14,6 +14,10 @@ public enum SetupError: LocalizedError, Equatable {
     case bluetoothUnavailable
     case connectFailed
     case pairingFailed(String)
+    /// Pairing didn't finish: the user cancelled the passkey prompt, typed a
+    /// wrong code, or let it time out. iOS reports these the same way, so the
+    /// app can't tell them apart.
+    case pairingCancelled
     case serviceMissing
     case mtuTooSmall(Int)
     case linkLost
@@ -28,6 +32,7 @@ public enum SetupError: LocalizedError, Equatable {
         case .bluetoothUnavailable: "Bluetooth is off or not allowed for Overhead."
         case .connectFailed: "Couldn't connect to your Overhead. Move closer and try again."
         case let .pairingFailed(why): "Pairing didn't finish (\(why)). Check the code on your Overhead's display and try again."
+        case .pairingCancelled: "Pairing didn't finish. Check the code on your Overhead's display and try again."
         case .serviceMissing: "This device doesn't offer the Overhead setup service. Turn Bluetooth off and on in Settings, then try again."
         case let .mtuTooSmall(n): "The Bluetooth link is too small (\(n) bytes)."
         case .linkLost: "The connection to your Overhead was lost."
@@ -103,6 +108,9 @@ public final class SetupCentral: NSObject {
     @ObservationIgnored private var nextToken = 0
     @ObservationIgnored private var inbox: [Response] = []
     @ObservationIgnored private var inboxVersion: UInt8 = 0
+    /// Bumped by `disconnect()`: a `connect` started under an older value
+    /// stops at its next step.
+    @ObservationIgnored private var session = 0
 
     public override init() {
         super.init()
@@ -155,9 +163,26 @@ public final class SetupCentral: NSObject {
     // MARK: Connection
 
     /// Connects (retrying), pairs and subscribes. iOS shows the passkey prompt.
+    ///
+    /// Ends with `CancellationError` when the calling task is cancelled or
+    /// `disconnect()` is called meanwhile (the user went back): the pending
+    /// connect is cancelled and nothing more is sent, so no later attempt or
+    /// read can bring up the passkey prompt. A prompt iOS is already showing
+    /// can't be withdrawn; the link it would pair is gone, so it comes to
+    /// nothing.
     public func connect(_ id: UUID) async throws {
         try await waitForPower()
         disconnect()
+        let mine = session
+        try await withTaskCancellationHandler {
+            try await connect(id, session: mine)
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancel(mine) }
+        }
+    }
+
+    private func connect(_ id: UUID, session mine: Int) async throws {
+        try check(mine)
         deviceVersion = 0
         let known = peripherals[id] ?? central.retrievePeripherals(withIdentifiers: [id]).first
         guard let p = known else { throw SetupError.connectFailed }
@@ -168,6 +193,7 @@ public final class SetupCentral: NSObject {
 
         var connected = false
         for attempt in 1...Self.connectAttempts {
+            try check(mine)
             link = .connecting(attempt: attempt)
             // A cancelled attempt's disconnect may have cleared it.
             peripheral = p
@@ -177,8 +203,10 @@ public final class SetupCentral: NSObject {
                 connected = true
                 break
             } catch {
+                // Gone back: `disconnect()` already cancelled this link, and
+                // a newer connect may own the peripheral now.
+                try check(mine)
                 central.cancelPeripheralConnection(p)
-                if Task.isCancelled { break }
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
@@ -188,14 +216,17 @@ public final class SetupCentral: NSObject {
         }
 
         do {
+            try check(mine)
             link = .pairing
             p.discoverServices([Self.service])
             try await wait(.services, timeout: Self.infoTimeout, what: "services")
+            try check(mine)
             guard let svc = p.services?.first(where: { $0.uuid == Self.service }) else {
                 throw SetupError.serviceMissing
             }
             p.discoverCharacteristics([Self.requestChar, Self.responseChar], for: svc)
             try await wait(.characteristics, timeout: Self.infoTimeout, what: "characteristics")
+            try check(mine)
             guard let req = svc.characteristics?.first(where: { $0.uuid == Self.requestChar }),
                   let resp = svc.characteristics?.first(where: { $0.uuid == Self.responseChar })
             else { throw SetupError.serviceMissing }
@@ -205,16 +236,36 @@ public final class SetupCentral: NSObject {
             // entered the passkey and pairing finished.
             p.setNotifyValue(true, for: resp)
             try await wait(.subscribe, timeout: Self.pairingTimeout, what: "pairing")
+            try check(mine)
             let mtu = p.maximumWriteValueLength(for: .withoutResponse)
             guard mtu >= SetupProtocol.maxFrame else { throw SetupError.mtuTooSmall(mtu + 3) }
             link = .ready(name: p.name ?? devices.first(where: { $0.id == id })?.name ?? "Overhead")
         } catch {
-            disconnect()
+            // Only tear down our own attempt, never a newer one's link.
+            if session == mine { disconnect() }
+            if session != mine { throw CancellationError() }
             throw error
         }
     }
 
+    /// Throws `CancellationError` once this attempt is stale: its task was
+    /// cancelled (then its link is dropped) or `disconnect()` ran since.
+    private func check(_ mine: Int) throws {
+        guard session == mine else { throw CancellationError() }
+        if Task.isCancelled {
+            disconnect()
+            throw CancellationError()
+        }
+    }
+
+    private func cancel(_ mine: Int) {
+        if session == mine { disconnect() }
+    }
+
+    /// Drops the link, cancels a pending connect and stops any `connect` in
+    /// progress.
     public func disconnect() {
+        session += 1
         if let p = peripheral { central.cancelPeripheralConnection(p) }
         fail()
     }
@@ -292,6 +343,23 @@ public final class SetupCentral: NSObject {
         } catch SetupError.linkLost {
             return .lostWhileTesting
         }
+    }
+
+    /// What a failed subscribe means. It needs a passkey-paired link, so the
+    /// errors iOS gives when pairing didn't finish (cancelled prompt, wrong
+    /// code, timeout: indistinguishable here) are `pairingCancelled`.
+    nonisolated static func subscribeError(_ error: Error) -> SetupError {
+        let e = error as NSError
+        let pairing: Bool = switch e.domain {
+        case CBATTErrorDomain:
+            [CBATTError.insufficientAuthentication, .insufficientEncryption, .insufficientEncryptionKeySize]
+                .map(\.rawValue).contains(e.code)
+        case CBErrorDomain:
+            [CBError.peerRemovedPairingInformation, .encryptionTimedOut, .connectionTimeout, .peripheralDisconnected]
+                .map(\.rawValue).contains(e.code)
+        default: false
+        }
+        return pairing ? .pairingCancelled : .pairingFailed(e.localizedDescription)
     }
 
     private func unexpected(_ r: Response) -> SetupError {
@@ -399,7 +467,9 @@ extension SetupCentral: CBCentralManagerDelegate {
             guard self.peripheral?.identifier == id else { return }
             // A connect attempt that dropped is retried by `connect`.
             if waiters[.connect] != nil { return }
-            fail()
+            // Dropped before pairing finished: the device ends an unpaired
+            // link (after a cancelled or failed prompt, at the latest 60 s on).
+            fail(link == .pairing ? SetupError.pairingCancelled : SetupError.linkLost)
         }
     }
 }
@@ -418,8 +488,8 @@ extension SetupCentral: CBPeripheralDelegate {
     nonisolated public func peripheral(
         _ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?
     ) {
-        let why = error?.localizedDescription
-        MainActor.assumeIsolated { finish(.subscribe, why.map { SetupError.pairingFailed($0) }) }
+        let failure = error.map(SetupCentral.subscribeError)
+        MainActor.assumeIsolated { finish(.subscribe, failure) }
     }
 
     nonisolated public func peripheral(

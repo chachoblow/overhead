@@ -4,6 +4,13 @@ import SwiftUI
 /// One device: connect and pair, show its status, then send Wi-Fi and location.
 struct SetupView: View {
     let device: DiscoveredDevice
+    /// Called once a save worked and its sheet is gone. The list shows the
+    /// finish page over itself and pops this underneath, so Done lands
+    /// straight on the list.
+    var onSaved: (SavedSetup) -> Void = { _ in }
+    /// Pairing didn't finish (Cancel on the passkey prompt, a wrong code or
+    /// a timeout): the list takes over, without an error here.
+    var onPairingCancelled: () -> Void = {}
 
     @Environment(SetupCentral.self) private var central
     @Environment(LocationProvider.self) private var location
@@ -26,10 +33,9 @@ struct SetupView: View {
     @State private var formError: String?
     @State private var job: Job?
     /// What was saved, for the finish page; shown once the job sheet is gone.
-    @State private var saved: (ssid: String, lat: Double, lon: Double)?
+    @State private var saved: SavedSetup?
     @State private var pendingDone = false
-    @State private var showDone = false
-    @Environment(\.dismiss) private var dismiss
+    @State private var started = false
 
     enum Job: Equatable {
         case testing
@@ -51,25 +57,22 @@ struct SetupView: View {
         }
         .navigationTitle(device.name)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await connect() }
-        .onDisappear { central.disconnect() }
+        // Once per visit: pushing Device Info and coming back must not
+        // reconnect (and re-pair). The list disconnects when this is popped.
+        .task {
+            guard !started else { return }
+            started = true
+            await connect()
+        }
         .background(Color.pageBackground)
         .sheet(item: Binding(get: { job.map(JobBox.init) }, set: { job = $0?.job }), onDismiss: {
             if pendingDone {
                 pendingDone = false
-                showDone = true
+                if let saved { onSaved(saved) }
             }
         }) { box in
-            JobSheet(job: box.job, onDone: { done(box.job) })
+            JobSheet(job: box.job, retest: central.canTestWifi, onDone: { done(box.job) })
                 .interactiveDismissDisabled(box.job == .testing || box.job == .reconnecting)
-        }
-        .fullScreenCover(isPresented: $showDone, onDismiss: {
-            central.disconnect()
-            dismiss()
-        }) {
-            if let saved {
-                DoneView(ssid: saved.ssid, lat: saved.lat, lon: saved.lon) { showDone = false }
-            }
         }
         .sheet(item: $joining) { target in
             PasswordSheet(
@@ -96,22 +99,21 @@ struct SetupView: View {
                     .buttonStyle(.primary)
                     .frame(maxWidth: 220)
             } else {
+                // One steady screen from connecting through pairing to the
+                // first read: iOS doesn't say when the code was entered, so
+                // nothing here changes until the form is ready.
                 ProgressView()
-                switch central.link {
-                case let .connecting(attempt):
-                    Text(attempt > 1 ? "Connecting (try \(attempt))…" : "Connecting…")
-                case .pairing, .ready:
-                    Text("Pairing…")
-                    Text("When your iPhone asks, enter the 6-digit code shown on your Overhead's display.")
-                        .font(.plex(.callout))
-                        .foregroundStyle(Color.pageSecondary)
-                        .multilineTextAlignment(.center)
-                case .idle:
-                    Text("Connecting…")
-                }
+                Text("Connecting to your Overhead…")
+                    .font(.plex(.headline, medium: true))
+                Text("If your iPhone asks, enter the 6-digit code shown on your Overhead's display.")
+                    .font(.plex(.callout))
+                    .foregroundStyle(Color.pageSecondary)
+                    .multilineTextAlignment(.center)
             }
         }
         .padding(32)
+        // Fill the page, so the background isn't a box around the text.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func connect() async {
@@ -122,6 +124,10 @@ struct SetupView: View {
             info = try await central.getInfo()
             if location.site == nil { location.request() }
             await scan()
+        } catch is CancellationError {
+            // Gone back to the list: nothing to show.
+        } catch SetupError.pairingCancelled {
+            onPairingCancelled()
         } catch {
             connectError = error.localizedDescription
         }
@@ -176,14 +182,15 @@ struct SetupView: View {
             } header: {
                 SectionLabel("Wi-Fi")
             }
-            .plainRows()
+            .cardRows()
 
             Section {
-                Button("Scan again") { Task { await scan() } }
-                    .buttonStyle(.underlined)
-                    .disabled(scanning)
+                // The list above keeps its rows until the new ones arrive.
+                RefreshButton("Scan again", busy: "Scanning…", isBusy: scanning) {
+                    Task { await scan() }
+                }
             }
-            .plainRows()
+            .cardRows()
 
             Section {
                 if manualLocation {
@@ -206,17 +213,27 @@ struct SetupView: View {
                 .font(.plex(.footnote))
                 .foregroundStyle(Color.pageSecondary)
             }
-            .plainRows()
+            .cardRows()
 
-            Section {
-                Button("Save to Overhead") { Task { await save() } }
-                    .buttonStyle(.primary)
-                    .disabled(ssid.isEmpty || passphrase.isEmpty)
-                if let formError {
-                    Text(formError).foregroundStyle(.red)
+            // In a footer, not a row: an inset-grouped section clips its
+            // rows to the card's large corners, which cut the button's own
+            // 8 pt corners into hard edges even with a clear row.
+            Section {} footer: {
+                VStack(spacing: 10) {
+                    Button("Save to Overhead") { Task { await save() } }
+                        .buttonStyle(.primary)
+                        .disabled(ssid.isEmpty || passphrase.isEmpty)
+                        // Footers sit 16 pt in from the card edge; line up with it.
+                        .padding(.horizontal, -16)
+                    if let formError {
+                        Text(formError)
+                            .font(.plex(.footnote))
+                            .foregroundStyle(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
+                .textCase(nil)
             }
-            .plainRows()
 
             Section {
                 NavigationLink {
@@ -225,7 +242,7 @@ struct SetupView: View {
                     LabeledContent("Device Info", value: info.version)
                 }
             }
-            .plainRows()
+            .cardRows()
         }
         .pageList()
     }
@@ -238,7 +255,7 @@ struct SetupView: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(Color.pageText.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.pageBackground, in: RoundedRectangle(cornerRadius: 8))
         }
     }
 
@@ -247,7 +264,7 @@ struct SetupView: View {
         switch location.state {
         case .idle:
             Button("Use this iPhone's location") { location.request() }
-                .buttonStyle(.underlined)
+                .buttonStyle(.textLink)
         case .locating:
             HStack(spacing: 12) {
                 ProgressView()
@@ -257,15 +274,18 @@ struct SetupView: View {
             if let s = location.site {
                 LabeledContent("This iPhone", value: String(format: "%.4f, %.4f", s.lat, s.lon))
             }
-            Button("Update") { location.request() }
-                .buttonStyle(.underlined)
+            // Same row while refreshing, never a row swapped in or out, so
+            // the section doesn't jump.
+            RefreshButton("Update", busy: "Updating…", isBusy: location.updating) {
+                location.request()
+            }
         case .denied:
             Text("Location access is off for Overhead. Allow it in Settings, or enter coordinates.")
                 .foregroundStyle(Color.pageSecondary)
         case let .failed(why):
             Text("Couldn't get a location (\(why)).").foregroundStyle(Color.pageSecondary)
             Button("Try again") { location.request() }
-                .buttonStyle(.underlined)
+                .buttonStyle(.textLink)
         }
     }
 
@@ -318,6 +338,8 @@ struct SetupView: View {
             case let r?: joinPhase = .failed(r.message)
             case nil: joinPhase = .failed("Your Overhead has no result for that attempt. Try again.")
             }
+        } catch is CancellationError {
+            // Gone back to the list.
         } catch {
             lostDevice(error.localizedDescription)
         }
@@ -346,7 +368,15 @@ struct SetupView: View {
             networks = list
             scanOK = ok
         } catch {
-            formError = error.localizedDescription
+            // A fresh scan takes the shared radio for seconds and can drop
+            // the link; the form can't do anything without it, so show the
+            // connection error and Try Again instead of a dead form.
+            if case .ready = central.link {
+                formError = error.localizedDescription
+            } else {
+                info = nil
+                connectError = error.localizedDescription
+            }
         }
     }
 
@@ -392,7 +422,7 @@ struct SetupView: View {
             formError = problem.message
             return
         }
-        saved = (ssid, lat, lon)
+        saved = SavedSetup(ssid: ssid, lat: lat, lon: lon)
         job = .testing
         do {
             switch try await central.configure(c) {
@@ -452,6 +482,39 @@ struct SetupView: View {
     }
 }
 
+/// A refresh action in a row: while it runs, a small spinner and "…ing" in
+/// its place (inline progress, as iOS does, not a modal). The row keeps its
+/// height either way.
+private struct RefreshButton: View {
+    let title: String
+    let busy: String
+    let isBusy: Bool
+    let action: () -> Void
+
+    init(_ title: String, busy: String, isBusy: Bool, action: @escaping () -> Void) {
+        self.title = title
+        self.busy = busy
+        self.isBusy = isBusy
+        self.action = action
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Button(title, action: action)
+                .buttonStyle(.textLink)
+                .opacity(isBusy ? 0 : 1)
+                .disabled(isBusy)
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(busy).foregroundStyle(Color.pageSecondary)
+            }
+            .opacity(isBusy ? 1 : 0)
+            .accessibilityHidden(!isBusy)
+        }
+        .animation(nil, value: isBusy)
+    }
+}
+
 /// A network whose password sheet is open; `other`: typed, not scanned.
 struct JoinTarget: Identifiable, Equatable {
     var ssid: String
@@ -481,7 +544,7 @@ private struct PasswordSheet: View {
     @State private var reveal = false
     @FocusState private var focus: Field?
 
-    private enum Field { case name, passphrase }
+    private enum Field { case name, passphrase, shownPassphrase }
 
     init(
         target: JoinTarget, initialPassphrase: String, phase: JoinPhase, checksNow: Bool,
@@ -506,23 +569,32 @@ private struct PasswordSheet: View {
                             .autocorrectionDisabled()
                             .focused($focus, equals: .name)
                             .submitLabel(.next)
-                            .onSubmit { focus = .passphrase }
+                            .onSubmit { focus = reveal ? .shownPassphrase : .passphrase }
                     }
                     HStack {
-                        Group {
-                            if reveal {
-                                TextField("Password", text: $passphrase)
-                            } else {
-                                SecureField("Password", text: $passphrase)
-                            }
+                        // Both fields stay in the view and only one shows, so
+                        // the eye moves focus between them and the keyboard
+                        // stays up (swapping one field for the other drops it).
+                        ZStack {
+                            SecureField("Password", text: $passphrase)
+                                .focused($focus, equals: .passphrase)
+                                .opacity(reveal ? 0 : 1)
+                                .allowsHitTesting(!reveal)
+                                .accessibilityHidden(reveal)
+                            TextField("Password", text: $passphrase)
+                                .focused($focus, equals: .shownPassphrase)
+                                .opacity(reveal ? 1 : 0)
+                                .allowsHitTesting(reveal)
+                                .accessibilityHidden(!reveal)
                         }
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .focused($focus, equals: .passphrase)
                         .submitLabel(.join)
                         .onSubmit(join)
                         Button {
+                            let typing = focus == .passphrase || focus == .shownPassphrase
                             reveal.toggle()
+                            if typing { focus = reveal ? .shownPassphrase : .passphrase }
                         } label: {
                             Image(systemName: reveal ? "eye.slash" : "eye")
                         }
@@ -533,7 +605,7 @@ private struct PasswordSheet: View {
                         .font(.plex(.footnote))
                         .foregroundStyle(Color.pageSecondary)
                 }
-                .listRowBackground(Color.pageText.opacity(0.06))
+                .cardRows()
                 .disabled(phase.busy)
             }
             .pageList()
@@ -551,7 +623,7 @@ private struct PasswordSheet: View {
                     }
                 }
             }
-            .onAppear { focus = target.other && name.isEmpty ? .name : .passphrase }
+            .onAppear { focus = target.other && name.isEmpty ? .name : (reveal ? .shownPassphrase : .passphrase) }
         }
         .presentationDetents([.medium, .large])
         .pageSheet()
@@ -586,6 +658,8 @@ private struct JobBox: Identifiable {
 
 private struct JobSheet: View {
     let job: SetupView.Job
+    /// Join already tried the network (version 2), so this is the second try.
+    let retest: Bool
     let onDone: () -> Void
 
     var body: some View {
@@ -594,9 +668,16 @@ private struct JobSheet: View {
             switch job {
             case .testing:
                 ProgressView().controlSize(.large)
-                Text("Testing the network…").font(.plex(.headline, medium: true))
-                Text("Your Overhead is joining your Wi-Fi to check it. This takes up to 20 seconds.")
-                    .foregroundStyle(Color.pageSecondary)
+                if retest {
+                    // Configure always tests before it stores (0087).
+                    Text("Saving to your Overhead…").font(.plex(.headline, medium: true))
+                    Text("It joins your Wi-Fi once more before saving. This takes up to 20 seconds.")
+                        .foregroundStyle(Color.pageSecondary)
+                } else {
+                    Text("Testing the network…").font(.plex(.headline, medium: true))
+                    Text("Your Overhead is joining your Wi-Fi to check it. This takes up to 20 seconds.")
+                        .foregroundStyle(Color.pageSecondary)
+                }
             case .reconnecting:
                 ProgressView().controlSize(.large)
                 Text("Reconnecting…").font(.plex(.headline, medium: true))
@@ -640,7 +721,7 @@ struct DeviceInfoView: View {
                     .font(.plex(.footnote))
                     .foregroundStyle(Color.pageSecondary)
             }
-            .plainRows()
+            .cardRows()
         }
         .pageList()
         .navigationTitle("Device Info")
@@ -675,8 +756,15 @@ struct StatusRows: View {
     }
 }
 
+/// What a save stored, for the finish page.
+struct SavedSetup: Equatable {
+    let ssid: String
+    let lat: Double
+    let lon: Double
+}
+
 /// The finish page after a save: what happens next on the device.
-private struct DoneView: View {
+struct DoneView: View {
     let ssid: String
     let lat: Double
     let lon: Double
@@ -695,7 +783,7 @@ private struct DoneView: View {
                         .foregroundStyle(Color.pageSecondary)
                     VStack(alignment: .leading, spacing: 20) {
                         item("dial.low", "Press the knob", "Shows network, version and data age.")
-                        item("house", "Moving house?", "Hold the knob while plugging it in to set up again.")
+                        item("house", "New Wi-Fi or location?", "Hold the knob while plugging it in to set it up again.")
                     }
                     .padding(.top, 8)
                 }
@@ -703,6 +791,7 @@ private struct DoneView: View {
                 .padding(.top, 72)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollBounceBehavior(.basedOnSize)
             Button("Done", action: onDone)
                 .buttonStyle(.primary)
                 .padding(.horizontal, 24)

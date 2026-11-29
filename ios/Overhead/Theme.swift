@@ -4,17 +4,24 @@ import UIKit
 
 /// The look of wesklein.com: IBM Plex Sans (Medium for titles, never bold)
 /// and Plex Mono for small labels, #111 on white or #e8e8e8 on #1a1a1a, no
-/// accent colour, underlined text actions and no cards. iOS's own prompts
-/// and the keyboard keep the system look.
+/// accent colour and plain medium-weight text actions. Lists sit on rounded
+/// cards a shade off the page. iOS's own prompts and the keyboard keep the
+/// system look.
 enum Theme {
     static let background = dynamic(light: 0xFFFFFF, dark: 0x1A1A1A)
     static let text = dynamic(light: 0x111111, dark: 0xE8E8E8)
     static let secondary = dynamic(light: 0x666666, dark: 0x999999)
+    /// List cards: a shade off the page.
+    static let surface = dynamic(light: 0xF4F4F4, dark: 0x242424)
 
     /// PostScript names of the bundled fonts (Fonts/, SIL Open Font License).
     static let sans = "IBMPlexSans"
     static let sansMedium = "IBMPlexSans-Medm"
     static let mono = "IBMPlexMono"
+
+    /// How far the text inside an inset-grouped card sits in from the card's
+    /// edge (the bar's own margin): the large title is moved in by this.
+    static let largeTitleIndent: CGFloat = 15
 
     /// Registers the fonts and styles the UIKit bars SwiftUI draws with.
     /// Call once, before the first view appears.
@@ -30,12 +37,21 @@ enum Theme {
         let strong = UIBarButtonItemAppearance()
         strong.normal.titleTextAttributes = [.font: uiFont(sansMedium, 17, .body)]
 
+        // Transparent in both states: when the large title collapses, the
+        // inline title sits on the page with iOS's soft scroll-edge fade
+        // instead of on a solid block.
         let bar = UINavigationBarAppearance()
-        bar.configureWithOpaqueBackground()
-        bar.backgroundColor = background
-        bar.shadowColor = .clear
+        bar.configureWithTransparentBackground()
         bar.titleTextAttributes = [.font: uiFont(sansMedium, 17, .headline), .foregroundColor: text]
-        bar.largeTitleTextAttributes = [.font: uiFont(sansMedium, 28, .largeTitle), .foregroundColor: text]
+        // The large title starts where the text inside the cards does (the
+        // "Nearby" label, row text), not at the cards' outer edge: the bar
+        // puts it at the 16 pt margin, so indent it by the cards' own inset.
+        let indent = NSMutableParagraphStyle()
+        indent.firstLineHeadIndent = largeTitleIndent
+        indent.headIndent = largeTitleIndent
+        bar.largeTitleTextAttributes = [
+            .font: uiFont(sansMedium, 28, .largeTitle), .foregroundColor: text, .paragraphStyle: indent,
+        ]
         bar.buttonAppearance = plain
         bar.backButtonAppearance = plain
         bar.doneButtonAppearance = strong
@@ -66,6 +82,7 @@ extension Color {
     static let pageBackground = Color(uiColor: Theme.background)
     static let pageText = Color(uiColor: Theme.text)
     static let pageSecondary = Color(uiColor: Theme.secondary)
+    static let pageSurface = Color(uiColor: Theme.surface)
 }
 
 extension Font {
@@ -104,10 +121,18 @@ extension View {
 
     /// A List or Form drawn on the page background instead of grey.
     func pageList() -> some View {
-        scrollContentBackground(.hidden).background(Color.pageBackground)
+        scrollContentBackground(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .background(Color.pageBackground)
+            .softTopEdge()
     }
 
-    /// Rows without the white card or separators.
+    /// Rows on a card in the surface colour, with faint dividers.
+    func cardRows() -> some View {
+        listRowBackground(Color.pageSurface).listRowSeparatorTint(Color.pageText.opacity(0.12))
+    }
+
+    /// Rows straight on the page: no card or separators (the Save button).
     func plainRows() -> some View {
         listRowBackground(Color.clear).listRowSeparator(.hidden)
     }
@@ -149,8 +174,9 @@ struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
-/// Secondary actions: underlined text, like the site's links.
-struct UnderlineButtonStyle: ButtonStyle {
+/// Secondary actions: plain text buttons in the text colour, medium weight
+/// so they read as tappable (the iOS convention, without an accent colour).
+struct TextLinkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         Styled(configuration: configuration)
     }
@@ -162,7 +188,6 @@ struct UnderlineButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .font(.plex(.body, medium: true))
-                .underline()
                 .foregroundStyle(enabled ? Color.pageText : Color.pageSecondary)
                 .opacity(configuration.isPressed ? 0.5 : 1)
         }
@@ -173,6 +198,17 @@ extension ButtonStyle where Self == PrimaryButtonStyle {
     static var primary: PrimaryButtonStyle { PrimaryButtonStyle() }
 }
 
-extension ButtonStyle where Self == UnderlineButtonStyle {
-    static var underlined: UnderlineButtonStyle { UnderlineButtonStyle() }
+extension ButtonStyle where Self == TextLinkButtonStyle {
+    static var textLink: TextLinkButtonStyle { TextLinkButtonStyle() }
+}
+
+private extension View {
+    /// iOS 26+: content fades under the bar instead of behind a hard band.
+    @ViewBuilder func softTopEdge() -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            self
+        }
+    }
 }

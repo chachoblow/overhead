@@ -8,13 +8,17 @@ struct WelcomeView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    Image("Mark")
-                        .resizable()
-                        .frame(width: 84, height: 84)
-                        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
-                        .accessibilityHidden(true)
-                    Text("Set up your Overhead")
-                        .font(.plex(.title, medium: true))
+                    VStack(spacing: 20) {
+                        Image("Mark")
+                            .resizable()
+                            .frame(width: 84, height: 84)
+                            .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                            .accessibilityHidden(true)
+                        Text("Set up your Overhead")
+                            .font(.plex(.title, medium: true))
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity)
                     VStack(alignment: .leading, spacing: 22) {
                         item("powerplug", "Plug it in", "Its display says SETUP when it's ready for this iPhone.")
                         item("iphone", "Stay close", "You'll type a 6-digit code from its display.")
@@ -26,6 +30,7 @@ struct WelcomeView: View {
                 .padding(.top, 48)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollBounceBehavior(.basedOnSize)
             Button("Find My Overhead", action: onContinue)
                 .buttonStyle(.primary)
                 .padding(.horizontal, 24)

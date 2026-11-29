@@ -14,6 +14,9 @@ final class LocationProvider: NSObject {
     }
 
     private(set) var state: State = .idle
+    /// Refreshing a location already found: `state` keeps the old fix until
+    /// the new one arrives, so the form's rows don't change underneath.
+    private(set) var updating = false
     @ObservationIgnored private let manager = CLLocationManager()
 
     override init() {
@@ -23,6 +26,12 @@ final class LocationProvider: NSObject {
     }
 
     func request() {
+        if case .found = state, manager.authorizationStatus == .authorizedWhenInUse
+            || manager.authorizationStatus == .authorizedAlways {
+            updating = true
+            manager.requestLocation()
+            return
+        }
         switch manager.authorizationStatus {
         case .notDetermined:
             state = .locating
@@ -63,12 +72,17 @@ extension LocationProvider: CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let l = locations.last else { return }
-        MainActor.assumeIsolated { state = .found(l) }
+        MainActor.assumeIsolated {
+            state = .found(l)
+            updating = false
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         let why = error.localizedDescription
         MainActor.assumeIsolated {
+            // A failed refresh keeps the location already found.
+            updating = false
             if case .found = state { return }
             state = .failed(why)
         }

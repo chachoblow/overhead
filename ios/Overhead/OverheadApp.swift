@@ -5,6 +5,7 @@ import SwiftUI
 struct OverheadApp: App {
     @State private var central = SetupCentral()
     @State private var location = LocationProvider()
+    @State private var memory = DeviceMemory()
     @AppStorage("welcomeSeen") private var welcomeSeen = false
 
     init() {
@@ -14,7 +15,7 @@ struct OverheadApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if welcomeSeen {
+                if welcomeSeen || !memory.devices.isEmpty {
                     DeviceListView()
                 } else {
                     WelcomeView { welcomeSeen = true }
@@ -22,6 +23,7 @@ struct OverheadApp: App {
             }
             .environment(central)
             .environment(location)
+            .environment(memory)
             .themed()
         }
     }
