@@ -88,8 +88,20 @@ public final class SetupCentral: NSObject {
     /// The device may rescan when its cache is older than 120 s.
     static let scanTimeout = 30.0
     static let testingAckTimeout = 10.0
-    /// Testing a network takes ~10–20 s on the device.
+    /// Testing a network takes ~10–20 s on the device, at most
+    /// `deviceTestMax`.
     static let resultTimeout = 60.0
+
+    /// The device's longest network test (`firmware/src/setup_mode.rs`
+    /// `test`): a 30 s join timeout, then 20 s for DHCP.
+    static let deviceTestMax = 30.0 + 20.0
+    /// The longest a device that lost the link while testing can take to
+    /// advertise again: the test, then one Wi-Fi rescan before advertising
+    /// (its cache is older than `RESCAN_S` by then; a sweep takes seconds).
+    static let deviceReturnMax = deviceTestMax + 3.0
+    /// How long the app waits for that device to advertise again before
+    /// concluding it saved and left setup: `deviceReturnMax` plus ~50%.
+    public static let reconnectTimeout = 80.0
 
     nonisolated private static let service = CBUUID(string: SetupProtocol.serviceUUID)
     nonisolated private static let requestChar = CBUUID(string: SetupProtocol.requestUUID)

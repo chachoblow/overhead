@@ -32,3 +32,11 @@ import Testing
         return
     }
 }
+
+// After a link loss during `Testing` the app waits for the device to advertise
+// again; giving up early reads as "saved and left setup" (0087).
+
+@Test func reconnectWaitOutlastsTheDevice() {
+    #expect(SetupCentral.reconnectTimeout >= SetupCentral.deviceReturnMax * 1.5)
+    #expect(SetupCentral.resultTimeout > SetupCentral.deviceTestMax)
+}

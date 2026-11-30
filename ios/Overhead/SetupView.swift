@@ -325,7 +325,7 @@ struct SetupView: View {
     /// setup, so reconnect (pairing again) and read the result it kept.
     private func recoverTest(_ t: TestWifi, other: Bool) async {
         joinPhase = .reconnecting
-        guard await central.waitForAdvertising(device.id, since: Date(), timeout: 60) else {
+        guard await central.waitForAdvertising(device.id, since: Date(), timeout: SetupCentral.reconnectTimeout) else {
             lostDevice("Your Overhead stopped answering. Hold its knob while powering it on to open setup again.")
             return
         }
@@ -441,7 +441,7 @@ struct SetupView: View {
     private func recover() async {
         job = .reconnecting
         let since = Date()
-        guard await central.waitForAdvertising(device.id, since: since, timeout: 60) else {
+        guard await central.waitForAdvertising(device.id, since: since, timeout: SetupCentral.reconnectTimeout) else {
             job = .vanished
             return
         }

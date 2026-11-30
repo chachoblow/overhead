@@ -155,3 +155,9 @@ holds).
 The open question from 2026-11-16 is closed: Save still tests before storing,
 so the device never keeps a network it could not join just then. The app
 (`f5f0efe`) says so in the save sheet rather than showing a second "Testing".
+
+## Note — 2026-11-30: reconnect wait 80 s
+The link-loss wait above is now 80 s (`SetupCentral.reconnectTimeout`): the
+device can take ~53 s to advertise again (30 s join timeout, 20 s DHCP, then a
+rescan before advertising), so 60 s left ~7 s. After a save whose link
+dropped, the app shows "left setup" that much later.
