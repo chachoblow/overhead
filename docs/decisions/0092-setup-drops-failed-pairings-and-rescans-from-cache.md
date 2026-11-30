@@ -40,5 +40,7 @@ a fresh list (slower than typing the name).
   phone reconnects; the app's "Other network" entry joins it by name.
 - "Scan again" in the app returns at once with the same list during a
   session. A failed scan is still retried by the next `Scan`.
-- Not yet exercised on the board: both need the iPhone (Cancel on the
-  passkey prompt; "Scan again" more than 2 min after connecting).
+- Verified on the board 2026-11-30 (`ccbf1d2`, USB-flashed as build 16
+  `0.1.16-setup`) with the user's iPhone: Cancel on the passkey prompt
+  returns the app to its list within a second or two; "Scan again" more
+  than 2 min after connecting keeps the link.
