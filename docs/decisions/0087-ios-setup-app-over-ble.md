@@ -150,3 +150,8 @@ would need an app round on the Mac, best before the App Store submission.
 pairing drops the link at once, and a connected phone's `Scan` is answered
 from the last good scan whatever its age (the "< 120 s" rule above no longer
 holds).
+
+## Note — 2026-11-30: Save keeps its test
+The open question from 2026-11-16 is closed: Save still tests before storing,
+so the device never keeps a network it could not join just then. The app
+(`f5f0efe`) says so in the save sheet rather than showing a second "Testing".
