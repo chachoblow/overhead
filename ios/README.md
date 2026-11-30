@@ -29,15 +29,15 @@ cd ios && xcodebuild -project Overhead.xcodeproj -scheme Overhead \
 `project.pbxproj`; `MARKETING_VERSION` for a new version), then:
 
 ```sh
+cd ios
 xcodebuild -project Overhead.xcodeproj -scheme Overhead -destination 'generic/platform=iOS' \
   -archivePath /tmp/Overhead.xcarchive -allowProvisioningUpdates archive
 xcodebuild -exportArchive -archivePath /tmp/Overhead.xcarchive \
   -exportOptionsPlist ExportOptions.plist -exportPath /tmp/export -allowProvisioningUpdates
 ```
 
-`ExportOptions.plist` (not checked in): `method` `app-store-connect`,
-`destination` `upload`, `teamID`, `signingStyle` `automatic`,
-`testFlightInternalTestingOnly` true. Signing uses the Xcode account; if Apple
+`ios/ExportOptions.plist` uploads to App Store Connect for internal
+TestFlight testing only; archive and export output stay in `/tmp`. Signing uses the Xcode account; if Apple
 updates its Program License Agreement, signing fails until the user accepts it.
 
 **Behaviour** (contract: the 0087 notes):
